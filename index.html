@@ -836,6 +836,8 @@ details.sec .cfglist{padding:0 12px 12px;display:grid;gap:8px}
         <p class="note">Guarda la planta en tu hoja <b>Gemelo Digital - Almacén Central</b> (carpeta Almacen de tu Drive): inventario, OT, despachos, configuración e historial de KPI. Al abrir el gemelo, la planta se restaura desde la hoja.</p>
         <div class="fi" style="margin-top:10px"><label for="gsUrl">URL de la aplicación web de Apps Script</label>
           <input id="gsUrl" type="text" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec"></div>
+        <div class="fi" style="margin-top:10px"><label for="gsKey">Clave del script</label>
+          <input id="gsKey" type="password" autocomplete="off" spellcheck="false"></div>
         <div class="row-actions" style="margin-top:10px">
           <button class="btn primary" id="gsConnect" type="button"><span class="ms">link</span>Conectar</button>
           <button class="btn tonal" id="gsSave" type="button" disabled><span class="ms">cloud_upload</span>Guardar en Sheets</button>
@@ -990,6 +992,14 @@ const FAM_W=[0.45,0.25,0.15,0.10,0.05], FAM_CLS=['A','A','B','C','C'];
 const DAY=1440;
 function pickW(r,w){let u=r(),a=0;for(let i=0;i<w.length;i++){a+=w[i];if(u<a)return i;}return w.length-1;}
 
+/* Quita de los datos externos los caracteres con los que se puede inyectar HTML */
+function sinHtml(v){
+  if(typeof v==='string')return v.replace(/</g,'‹').replace(/>/g,'›').replace(/"/g,'″');
+  if(Array.isArray(v))return v.map(sinHtml);
+  if(v&&Object.prototype.toString.call(v)==='[object Object]')return Object.fromEntries(Object.entries(v).map(([k,x])=>[sinHtml(k),sinHtml(x)]));
+  return v;
+}
+document.addEventListener('input',e=>{const t=e.target;if(t.id!=='gsKey'&&t.id!=='gsUrl'&&t.matches('input:not([type]),input[type=text],input[type=search],textarea')){const c=sinHtml(t.value);if(c!==t.value)t.value=c;}},true);
 class Sim{
   constructor(p){
     this.p={slotting:'abc',otTarget:30,baseMs:Date.now(),...p}; const R=this.rng=mulberry32(p.seed*7919+13);
@@ -1450,6 +1460,7 @@ class Sim{
     return {v:1,mods:MODS,cal:this.cal.slice(-300),moves:this.moves.slice(-300),t:Math.round(this.t*100)/100,baseMs:this.p.baseMs,cfg:this.cfg,seqs:[this.otSeq,this.pedSeq,this.lotSeq,this.truckSeq,this.camSeq],prods,slots,ots,peds,cams,resv,clients:this.clients,st};
   }
   restore(d){
+    d=sinHtml(d);
     // estados guardados con otra cantidad de módulos por fila: se convierte el número de cada posición
     const oM=d.mods||12,cv=oM===MODS?(x=>x):(x=>{const oRS=oM*POS*LV,row=Math.floor(x/oRS),rem=x%oRS,lvl=Math.floor(rem/(oM*POS));return row*ROW_SLOTS+lvl*MODS*POS+rem%(oM*POS);});
     d.ots.forEach(o=>o.lines.forEach(l=>{['targets','sto','rej'].forEach(k=>{if(Array.isArray(l[k]))l[k]=l[k].map(cv);});}));
@@ -2973,9 +2984,13 @@ function applyRestore(data,m){
 }
 
 /* ---------- Google Sheets (vía Apps Script; funciona en el archivo local) ---------- */
-const GS_CLAVE='Uqp_zuLibJwpjA66W5PIGWMP';
+/* La clave no va en el archivo: la escribe quien conecta y dura lo que dure la pestaña */
+let gsKeyMem='';
+function gsClave(){if(gsKeyMem)return gsKeyMem;try{return sessionStorage.getItem('gd-gs-key')||'';}catch(e){return '';}}
+function gsSetClave(k){gsKeyMem=k;try{k?sessionStorage.setItem('gd-gs-key',k):sessionStorage.removeItem('gd-gs-key');}catch(e){}}
+function gsUrlGuardada(){try{return localStorage.getItem('gd-gs-url')||'';}catch(e){return '';}}
 let gsBusy=false,gsLastKpiT=-1e9,gsLastOk=null,gsLastSend=0;
-function gsUrl(){try{return localStorage.getItem('gd-gs-url')||'';}catch(e){return '';}}
+function gsUrl(){return gsClave()?gsUrlGuardada():'';}
 const toEpoch=ms=>ms==null||!isFinite(ms)?'':ms+new Date(ms).getTimezoneOffset()*60000;
 const simMs=t=>sim.p.baseMs+t*60000;
 function gsTables(){
@@ -2994,12 +3009,15 @@ function gsKpiRow(){const k=sim.kpis();let kg=0;sim.slotInfo.forEach((i,s)=>{if(
   return [toEpoch(sim.nowMs()),v(k.unl),v(k.damage),v(k.accuracy),v(k.precision),v(k.turnsYear),v(k.occ),v(k.doh),v(k.otif),v(k.cycle),v(k.prod),v(k.travel),k.rack,Math.round(kg),k.shipped,sim.st.trucksDone,params.manual?'Producción':'Simulación'];}
 function gsMsg(t,err){const el=$('#gsStatus');el.textContent=t;el.style.color=err?'var(--crit)':'var(--muted)';}
 function renderGs(){
-  const u=gsUrl(),on=!!u;$('#gsUrl').value=u||$('#gsUrl').value;
+  const u=gsUrl(),on=!!u;$('#gsUrl').value=gsUrlGuardada()||$('#gsUrl').value;$('#gsKey').value=gsClave()||$('#gsKey').value;
   $('#gsSave').disabled=!on||!params.manual;$('#gsLoad').disabled=!on;$('#gsOff').hidden=!on;
   set('gsBadge',on?(gsLastOk?'conectado · '+gsLastOk:'conectado'):'sin conectar');
   if(window.claude&&!on)gsMsg('En la versión publicada en Claude el guardado ya es automático. La conexión con Sheets está pensada para el archivo local.');
 }
-async function gsGet(u){const r=await fetch(u+(u.includes('?')?'&':'?')+'clave='+encodeURIComponent(GS_CLAVE),{method:'GET'});if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}
+async function gsGet(u){
+  const p=await fetch(u);if(!p.ok)throw new Error('HTTP '+p.status);
+  if((await p.json()).v!==2)throw new Error('El script de tu hoja es la versión antigua: pega el código nuevo y publica una nueva versión.');
+  return gsPost(u,{clave:gsClave(),accion:'leer'});}
 async function gsPost(u,body){const r=await fetch(u,{method:'POST',body:JSON.stringify(body)});if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}
 function gsErrText(e){const m=String(e&&e.message||e);return /Failed to fetch|NetworkError|Load failed/i.test(m)?'No se pudo conectar. Revisa la URL y que la aplicación web esté implementada con acceso para "Cualquier usuario".':m==='clave'?'La clave del script no coincide con la del gemelo.':'Error: '+m;}
 async function saveSheets(){
@@ -3007,7 +3025,7 @@ async function saveSheets(){
   if(Date.now()-gsLastSend<8000){clearTimeout(saveTimer);saveTimer=setTimeout(saveSheets,8000);return;}
   gsBusy=true;gsLastSend=Date.now();setSave('off','cloud_sync','Guardando en Sheets…');
   try{
-    const body={clave:GS_CLAVE,estado:JSON.stringify({...sim.serialize(),opts:{slotting:params.slotting,damage:params.damage,misplace:params.misplace}}),tablas:gsTables()};
+    const body={clave:gsClave(),estado:JSON.stringify({...sim.serialize(),opts:{slotting:params.slotting,damage:params.damage,misplace:params.misplace}}),tablas:gsTables()};
     if(sim.t-gsLastKpiT>=15){body.kpi=gsKpiRow();}
     const res=await gsPost(u,body);
     if(!res.ok)throw new Error(res.error||'sin respuesta');
@@ -3032,11 +3050,13 @@ async function loadSheets(auto){
 }
 $('#gsConnect').onclick=async()=>{const u=$('#gsUrl').value.trim();
   if(!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(u)){gsMsg('Pega la URL que entrega Apps Script al implementar; empieza con https://script.google.com/macros/s/ y termina en /exec.',true);return;}
+  const k=$('#gsKey').value.trim();if(k.length<16){gsMsg('Escribe la clave del script (16 caracteres o más).',true);return;}
+  gsSetClave(k);
   try{localStorage.setItem('gd-gs-url',u);}catch(e){gsMsg('El navegador no permite recordar la URL; se usará solo mientras la página esté abierta.',true);}
-  gsMsg('Probando la conexión…');const ok=await loadSheets(false);if(ok&&params.manual&&!sim.ots.length&&!sim.rackCount)markDirty();};
+  gsMsg('Probando la conexión…');const ok=await loadSheets(false);if(!ok){gsSetClave('');renderGs();}if(ok&&params.manual&&!sim.ots.length&&!sim.rackCount)markDirty();};
 $('#gsSave').onclick=()=>{gsLastSend=0;saveSheets();};
 $('#gsLoad').onclick=()=>loadSheets(false);
-$('#gsOff').onclick=()=>{try{localStorage.removeItem('gd-gs-url');}catch(e){}gsLastOk=null;$('#gsUrl').value='';gsMsg('Desconectado. Los datos siguen en tu hoja.');setSave('off','cloud_off','Sin guardado en esta vista');renderGs();};
+$('#gsOff').onclick=()=>{gsSetClave('');$('#gsKey').value='';try{localStorage.removeItem('gd-gs-url');}catch(e){}gsLastOk=null;$('#gsUrl').value='';gsMsg('Desconectado. Los datos siguen en tu hoja.');setSave('off','cloud_off','Sin guardado en esta vista');renderGs();};
 
 /* ---------- Excel: exportar, plantilla e importar ---------- */
 async function saveFile(filename,data){
@@ -3081,6 +3101,7 @@ function readFileObj(file){
       const raw=XLSX.utils.sheet_to_json(ws,{defval:'',raw:true});buildImport(raw,file.name);}catch(e){$('#impWrap').innerHTML='<p class="ferr">No se pudo leer el archivo. Verifica que sea un .xlsx o .csv válido.</p>';}};
   fr.readAsArrayBuffer(file);}
 function buildImport(raw,name){
+  raw=sinHtml(raw);name=sinHtml(name);
   const rows=raw.map(r=>{const o={};for(const k in r){const f=HMAP[NORM(k)];if(f)o[f]=r[k];}return o;}).filter(o=>Object.values(o).some(v=>String(v).trim()!==''));
   const groups=new Map();rows.forEach((r,i)=>{const key=String(r.ot||'').trim()||`fila ${i+2}`;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);});
   impGroups=[...groups].map(([key,rs])=>{const errs=[],lines=rs.map(r=>{
