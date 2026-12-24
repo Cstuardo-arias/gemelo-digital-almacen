@@ -94,4 +94,5 @@ El detalle de cada capa está en el [README principal](../README.md).
 
 ## Otras páginas del tablero
 
-La captura muestra dos pestañas más, que no se describen aquí: **Despacho Estado** y **Soporte - Control de Carga**.
+- [Despacho Estado](readme_despacho_estado.md)
+- **Soporte - Control de Carga**, que no se describe aquí.
