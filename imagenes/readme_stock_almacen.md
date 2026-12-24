@@ -95,4 +95,4 @@ El detalle de cada capa está en el [README principal](../README.md).
 ## Otras páginas del tablero
 
 - [Despacho Estado](readme_despacho_estado.md)
-- **Soporte - Control de Carga**, que no se describe aquí.
+- [Soporte - Control de Carga](readme_soporte_control.md)
